@@ -1,0 +1,246 @@
+{
+  "name": "Yahoo Mail Monitor - Backup Anexos",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "filters": {
+          "hasAttachment": true,
+          "unread": true
+        },
+        "behavior": {
+          "markAsSeen": false,
+          "idlePingInterval": 300
+        }
+      },
+      "name": "Yahoo Mail Trigger",
+      "type": "n8n-nodes-yahoo-mail.yahooMailTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "yahooAppPasswordApi": {
+          "id": "1",
+          "name": "Yahoo Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.from[0].address}}",
+              "operation": "contains",
+              "value2": "important-sender.com"
+            }
+          ]
+        }
+      },
+      "name": "Filter Important Senders",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAttachments",
+        "mailbox": "={{$json.mailbox}}",
+        "uid": "={{$json.uid}}"
+      },
+      "name": "Get Attachments List",
+      "type": "n8n-nodes-yahoo-mail.yahooMail",
+      "typeVersion": 1,
+      "position": [
+        680,
+        200
+      ],
+      "credentials": {
+        "yahooAppPasswordApi": {
+          "id": "1",
+          "name": "Yahoo Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "downloadAttachment",
+        "mailbox": "={{$json.mailbox}}",
+        "uid": "={{$json.uid}}",
+        "partId": "={{$json.partId}}"
+      },
+      "name": "Download Each Attachment",
+      "type": "n8n-nodes-yahoo-mail.yahooMail",
+      "typeVersion": 1,
+      "position": [
+        900,
+        200
+      ],
+      "credentials": {
+        "yahooAppPasswordApi": {
+          "id": "1",
+          "name": "Yahoo Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "name": "={{$json.fileName || 'attachment'}}",
+        "parents": {
+          "values": [
+            {
+              "key": "Email Attachments/{{new Date().getFullYear()}}/{{(new Date().getMonth()+1).toString().padStart(2,'0')}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Upload to Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        200
+      ],
+      "credentials": {
+        "googleDriveApi": {
+          "id": "2",
+          "name": "Google Drive Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "mark",
+        "mailbox": "={{$json.mailbox}}",
+        "uid": "={{$json.uid}}",
+        "flags": {
+          "seen": true,
+          "flagged": true
+        }
+      },
+      "name": "Mark as Processed",
+      "type": "n8n-nodes-yahoo-mail.yahooMail",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        200
+      ],
+      "credentials": {
+        "yahooAppPasswordApi": {
+          "id": "1",
+          "name": "Yahoo Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#notifications",
+        "text": "📧 Novo email com anexo processado!\n\n**De:** {{$json.from[0].address}}\n**Assunto:** {{$json.subject}}\n**Anexos:** {{$json.attachments.length}} arquivo(s)\n**Status:** Backup realizado no Google Drive ✅",
+        "otherOptions": {}
+      },
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "3",
+          "name": "Slack Credentials"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Yahoo Mail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Filter Important Senders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Important Senders": {
+      "main": [
+        [
+          {
+            "node": "Get Attachments List",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Attachments List": {
+      "main": [
+        [
+          {
+            "node": "Download Each Attachment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Each Attachment": {
+      "main": [
+        [
+          {
+            "node": "Upload to Google Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Mark as Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "America/Sao_Paulo"
+  },
+  "createdAt": "2025-08-19T17:49:00.000Z",
+  "updatedAt": "2025-08-19T17:49:00.000Z",
+  "id": "1",
+  "tags": [
+    {
+      "id": "email",
+      "name": "Email"
+    },
+    {
+      "id": "backup",
+      "name": "Backup"
+    }
+  ]
+}
