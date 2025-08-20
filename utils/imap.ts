@@ -90,7 +90,7 @@ export const fetchMessages = async (
 	options: SearchOptions = {},
 	includeBody = false,
 ): Promise<NormalizedMessage[]> => {
-	await client.mailboxOpen(mailbox);
+	await client.mailboxOpen(normalizeMailboxName(mailbox));
 	
 	const searchQuery = buildSearchQuery(options);
 	const searchResult = await client.search(searchQuery);
@@ -144,7 +144,10 @@ export const fetchMessages = async (
 			}
 		}
 		
-		const normalized = normalizeMessage(msg, mailbox, text, html);
+		// Extrair anexos se existirem
+		const attachments = msg.bodyStructure ? getAttachments(msg.bodyStructure) : undefined;
+		
+		const normalized = normalizeMessage(msg, mailbox, text, html, attachments);
 		messages.push(normalized);
 	}
 	
@@ -157,7 +160,7 @@ export const fetchMessageByUid = async (
 	uid: number,
 	includeBody = true,
 ): Promise<NormalizedMessage | null> => {
-	await client.mailboxOpen(mailbox);
+	await client.mailboxOpen(normalizeMailboxName(mailbox));
 	
 	const fetchQuery: FetchQueryObject = {
 		uid: true,
@@ -170,7 +173,7 @@ export const fetchMessageByUid = async (
 	};
 	
 	if (includeBody) {
-		fetchQuery.bodyParts = ['TEXT'];
+		fetchQuery.bodyParts = ['TEXT', 'HEADER'];
 	}
 	
 	const messages = client.fetch(String(uid), fetchQuery, { uid: true });
@@ -185,7 +188,10 @@ export const fetchMessageByUid = async (
 			html = bodyParts.html;
 		}
 		
-		return normalizeMessage(msg, mailbox, text, html);
+		// Extrair anexos se existirem
+		const attachments = msg.bodyStructure ? getAttachments(msg.bodyStructure) : undefined;
+		
+		return normalizeMessage(msg, mailbox, text, html, attachments);
 	}
 	
 	return null;
@@ -223,7 +229,26 @@ export const extractTextAndHtml = (
 		}
 	};
 	
+	// Processar estrutura do corpo
 	processNode(bodyStructure);
+	
+	// Fallback: tentar extrair de partes comuns se não encontrou
+	if (!text && !html) {
+		// Tentar partes comuns
+		const commonParts = ['1', '1.1', '1.2', 'TEXT', 'HEADER'];
+		for (const partId of commonParts) {
+			const content = bodyParts.get(partId);
+			if (content) {
+				const decoded = content.toString();
+				// Detectar se é HTML ou texto
+				if (decoded.includes('<html>') || decoded.includes('<body>') || decoded.includes('<div>')) {
+					if (!html) html = decoded;
+				} else {
+					if (!text) text = decoded;
+				}
+			}
+		}
+	}
 	
 	return { text, html };
 };
@@ -269,7 +294,7 @@ export const downloadAttachment = async (
 	uid: number,
 	partId: string,
 ): Promise<Buffer> => {
-	await client.mailboxOpen(mailbox);
+	await client.mailboxOpen(normalizeMailboxName(mailbox));
 	
 	const { content } = await client.download(String(uid), partId, {
 		uid: true,
@@ -298,7 +323,7 @@ export const markMessage = async (
 	uid: number,
 	flags: { seen?: boolean; flagged?: boolean; answered?: boolean },
 ): Promise<void> => {
-	await client.mailboxOpen(mailbox);
+	await client.mailboxOpen(normalizeMailboxName(mailbox));
 	
 	const flagsToAdd: string[] = [];
 	const flagsToRemove: string[] = [];
@@ -330,8 +355,8 @@ export const moveMessage = async (
 	uid: number,
 	toMailbox: string,
 ): Promise<void> => {
-	await client.mailboxOpen(fromMailbox);
-	await client.messageMove(String(uid), toMailbox, { uid: true });
+	await client.mailboxOpen(normalizeMailboxName(fromMailbox));
+	await client.messageMove(String(uid), normalizeMailboxName(toMailbox), { uid: true });
 };
 
 export const deleteMessage = async (
@@ -341,7 +366,7 @@ export const deleteMessage = async (
 	hardDelete = false,
 ): Promise<void> => {
 	if (hardDelete) {
-		await client.mailboxOpen(mailbox);
+		await client.mailboxOpen(normalizeMailboxName(mailbox));
 		await client.messageFlagsAdd(String(uid), ['\\Deleted'], { uid: true });
 		// Note: Expunge is automatically handled by some IMAP servers or can be done separately
 	} else {
@@ -350,9 +375,39 @@ export const deleteMessage = async (
 	}
 };
 
+// Mapeamento entre nomes da interface e nomes IMAP reais
+const MAILBOX_MAPPING = new Map([
+	['Inbox', 'INBOX'],
+	['Sent', 'SENT'],
+	['Drafts', 'DRAFTS'], 
+	['Trash', 'TRASH'],
+	// Manter outros nomes como estão
+]);
+
+const REVERSE_MAILBOX_MAPPING = new Map([
+	['INBOX', 'Inbox'],
+	['SENT', 'Sent'],
+	['DRAFTS', 'Drafts'],
+	['TRASH', 'Trash'],
+]);
+
+export const normalizeMailboxName = (uiName: string): string => {
+	// Converter nome da interface para nome IMAP real
+	return MAILBOX_MAPPING.get(uiName) || uiName;
+};
+
+export const denormalizeMailboxName = (imapName: string): string => {
+	// Converter nome IMAP para nome da interface
+	return REVERSE_MAILBOX_MAPPING.get(imapName) || imapName;
+};
+
 export const listMailboxes = async (client: ImapFlow): Promise<string[]> => {
 	const mailboxes = await client.list();
-	return mailboxes.map(box => box.path);
+	
+	return mailboxes.map(box => {
+		// Converter nomes IMAP para nomes amigáveis da interface
+		return denormalizeMailboxName(box.path);
+	});
 };
 
 export const createMailbox = async (client: ImapFlow, name: string): Promise<void> => {
@@ -368,7 +423,7 @@ export const emptyTrash = async (client: ImapFlow): Promise<void> => {
 	
 	for (const trashBox of trashBoxes) {
 		try {
-			await client.mailboxOpen(trashBox);
+			await client.mailboxOpen(normalizeMailboxName(trashBox));
 			// Marcar todas as mensagens como deletadas
 			const allMessages = await client.search({ all: true });
 			if (allMessages && Array.isArray(allMessages) && allMessages.length > 0) {

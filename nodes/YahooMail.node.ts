@@ -7,6 +7,8 @@ import type {
 	INodeExecutionData,
 	INodeType,
 	INodeTypeDescription,
+	ILoadOptionsFunctions,
+	INodePropertyOptions,
 } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 
@@ -26,6 +28,7 @@ import {
 	createMailbox,
 	deleteMailbox,
 	emptyTrash,
+	normalizeMailboxName,
 } from '../utils/imap';
 import { 
 	createSmtpConfig, 
@@ -42,7 +45,7 @@ export class YahooMail implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Yahoo Mail',
 		name: 'yahooMail',
-		icon: 'file:yahoo.svg',
+		icon: 'file:yahoo.png',
 		group: ['input'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
@@ -201,8 +204,11 @@ export class YahooMail implements INodeType {
 			{
 				displayName: 'Mailbox',
 				name: 'mailbox',
-				type: 'string',
-				default: 'INBOX',
+				type: 'options',
+				typeOptions: {
+					loadOptionsMethod: 'getMailboxes',
+				},
+				default: '',
 				required: true,
 				displayOptions: {
 					show: {
@@ -210,7 +216,7 @@ export class YahooMail implements INodeType {
 						operation: ['list', 'get', 'getRaw', 'getAttachments', 'downloadAttachment', 'mark', 'move', 'delete'],
 					},
 				},
-				description: 'Nome da pasta de email',
+				description: 'Pasta de email para operar',
 			},
 			{
 				displayName: 'Message UID',
@@ -355,7 +361,10 @@ export class YahooMail implements INodeType {
 			{
 				displayName: 'To Mailbox',
 				name: 'toMailbox',
-				type: 'string',
+				type: 'options',
+				typeOptions: {
+					loadOptionsMethod: 'getMailboxes',
+				},
 				default: '',
 				required: true,
 				displayOptions: {
@@ -558,6 +567,56 @@ export class YahooMail implements INodeType {
 				}
 			},
 		},
+		loadOptions: {
+			async getMailboxes(
+				// eslint-disable-next-line no-unused-vars
+				this: ILoadOptionsFunctions,
+			): Promise<INodePropertyOptions[]> {
+				const credentials = await this.getCredentials('yahooAppPasswordApi');
+				
+				try {
+					const config = createImapConfig(credentials);
+					const client = await connectImap(config);
+					
+					// Listar todas as pastas disponíveis
+					const mailboxes = await listMailboxes(client);
+					await client.logout();
+					
+					// Converter para formato esperado pelo n8n
+					const options: INodePropertyOptions[] = mailboxes.map((mailbox) => ({
+						name: mailbox,
+						value: mailbox,
+						description: `Pasta: ${mailbox}`,
+					}));
+					
+					// Garantir que a caixa de entrada está sempre no topo
+					const inboxVariants = ['INBOX', 'Inbox', 'CAIXA DE ENTRADA', 'Caixa de Entrada', 'Bandeja de Entrada'];
+					const inboxIndex = options.findIndex(opt => inboxVariants.includes(String(opt.value)));
+					if (inboxIndex > 0) {
+						const inboxOption = options.splice(inboxIndex, 1)[0];
+						options.unshift(inboxOption);
+					}
+					
+					return options;
+					
+				} catch (error) {
+					// Fallback com pastas comuns (múltiplos idiomas)
+					return [
+						{ name: 'CAIXA DE ENTRADA', value: 'CAIXA DE ENTRADA', description: 'Caixa de entrada principal (PT)' },
+						{ name: 'Inbox', value: 'Inbox', description: 'Caixa de entrada principal (EN)' },
+						{ name: 'INBOX', value: 'INBOX', description: 'Caixa de entrada padrão' },
+						{ name: 'Bulk', value: 'Bulk', description: 'Spam/Bulk (Yahoo)' },
+						{ name: 'Volume', value: 'Volume', description: 'Spam/Volume (Yahoo PT)' },
+						{ name: 'Enviado', value: 'Enviado', description: 'Mensagens enviadas (PT)' },
+						{ name: 'Sent', value: 'Sent', description: 'Mensagens enviadas (EN)' },
+						{ name: 'Rascunho', value: 'Rascunho', description: 'Rascunhos (PT)' },
+						{ name: 'Drafts', value: 'Drafts', description: 'Rascunhos (EN)' },
+						{ name: 'Lixo', value: 'Lixo', description: 'Lixeira (PT)' },
+						{ name: 'Trash', value: 'Trash', description: 'Lixeira (EN)' },
+					];
+				}
+			},
+		},
 	};
 
 	async execute(
@@ -619,6 +678,19 @@ export class YahooMail implements INodeType {
 							throw new NodeOperationError(this.getNode(), `Message with UID ${uid} not found`);
 						}
 
+						// Garantir que attachments sejam incluídos se existirem
+						if (message.hasAttachments) {
+							// Re-fetch com body structure para anexos  
+							await client!.mailboxOpen(normalizeMailboxName(mailbox));
+							const messages = client!.fetch(String(uid), { bodyStructure: true }, { uid: true });
+							
+							for await (const msg of messages) {
+								const attachments = getAttachments(msg.bodyStructure);
+								(message as any).attachments = attachments;
+								break;
+							}
+						}
+
 						returnData.push({ json: message });
 						continue;
 
@@ -626,7 +698,7 @@ export class YahooMail implements INodeType {
 						const mailbox = this.getNodeParameter('mailbox', i) as string;
 						const uid = this.getNodeParameter('uid', i) as number;
 
-						await client!.mailboxOpen(mailbox);
+						await client!.mailboxOpen(normalizeMailboxName(mailbox));
 						const { content } = await client!.download(String(uid), 'TEXT', { uid: true });
 						
 						// Convert content to Buffer if needed
@@ -654,7 +726,7 @@ export class YahooMail implements INodeType {
 						}
 
 						// Re-fetch with body structure for attachments
-						await client!.mailboxOpen(mailbox);
+						await client!.mailboxOpen(normalizeMailboxName(mailbox));
 						const messages = client!.fetch(String(uid), { bodyStructure: true }, { uid: true });
 						
 						for await (const msg of messages) {
@@ -672,7 +744,7 @@ export class YahooMail implements INodeType {
 						const content = await downloadAttachment(client!, mailbox, uid, partId);
 						
 						// Get attachment info for metadata
-						await client!.mailboxOpen(mailbox);
+						await client!.mailboxOpen(normalizeMailboxName(mailbox));
 						const messages = client!.fetch(String(uid), { bodyStructure: true }, { uid: true });
 						
 						let attachment: AttachmentInfo | null = null;

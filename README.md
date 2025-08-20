@@ -10,10 +10,13 @@ Permite gerenciar emails do Yahoo Mail de forma automatizada sem necessidade de 
 ## 🚀 Funcionalidades
 
 ### 📥 Yahoo Mail Trigger
-- **Escuta em tempo real**: Monitora nova mensagens via IMAP IDLE
+- **Tempo real**: Monitora emails novos a cada 10 segundos (configurável)
+- **Múltiplas pastas**: Seleção dinâmica via IMAP (Inbox, Bulk, custom)
+- **Apenas emails novos**: Não dispara para emails já existentes
+- **Timezone UTC**: Comparações consistentes independente do fuso
+- **Stop completo**: Para adequadamente quando desativado
+- **Rate limit protection**: Proteção automática contra bloqueios
 - **Filtros avançados**: Por data, texto, anexos, status de leitura
-- **Reconexão automática**: Sistema robusto de reconexão com backoff exponencial
-- **Marcação automática**: Opção para marcar mensagens como lidas
 
 ### 📧 Yahoo Mail Actions
 - **Mensagens**:
@@ -102,7 +105,7 @@ Clique em **"Test"** para verificar se as credenciais estão corretas.
       "name": "Yahoo Mail Trigger",
       "type": "n8n-nodes-yahoo-mail.yahooMailTrigger",
       "parameters": {
-        "mailbox": "INBOX",
+        "mailboxes": ["Inbox"],
         "filters": {
           "unread": true,
           "search": "urgente OR importante"
@@ -132,6 +135,7 @@ Clique em **"Test"** para verificar se as credenciais estão corretas.
       "name": "Yahoo Mail Trigger",
       "type": "n8n-nodes-yahoo-mail.yahooMailTrigger", 
       "parameters": {
+        "mailboxes": ["Inbox", "Bulk"],
         "filters": {
           "hasAttachment": true
         }
@@ -180,6 +184,7 @@ Clique em **"Test"** para verificar se as credenciais estão corretas.
       "name": "Yahoo Mail Trigger",
       "type": "n8n-nodes-yahoo-mail.yahooMailTrigger",
       "parameters": {
+        "mailboxes": ["Inbox"],
         "filters": {
           "search": "cotação OR orçamento"
         }
@@ -299,6 +304,20 @@ Error: Connection refused
 - Verifique se o `partId` está correto
 - Confirme se a mensagem realmente tem anexos
 - Teste com mensagens menores primeiro
+
+### Trigger não para quando desativo
+**Solução**: 
+- Use v1.0.10+ que tem cleanup rigoroso
+- Verifique logs: deve aparecer "🏁 TRIGGER COMPLETAMENTE PARADO"
+- Se persistir, reinicie o n8n completamente
+
+### Rate limit do Yahoo
+**Sintomas**: "AUTHENTICATE rate limit hit", "Command failed"
+**Soluções**:
+- Aguarde 30-60 minutos para rate limit expirar
+- Use intervalos maiores (5+ minutos)  
+- Evite ativações frequentes durante desenvolvimento
+- v1.0.10+ tem proteção automática
 
 ## 📄 Licença
 
