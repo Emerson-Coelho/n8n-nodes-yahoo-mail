@@ -15,6 +15,11 @@ export interface ImapConfig {
 		pass: string;
 	};
 	logger?: false;
+	// Forwarded to Node TLS. Using a broad type to avoid leaking tls types here
+	tls?: any;
+	// Timeouts to avoid hanging executions in unstable networks
+	socketTimeout?: number;
+	commandTimeout?: number;
 }
 
 export interface SearchOptions {
@@ -46,6 +51,19 @@ export const createImapConfig = (credentials: ICredentialDataDecryptedObject): I
 		pass: credentials.appPassword as string,
 	},
 	logger: false,
+	// TLS tweaks for better compatibility with Yahoo endpoints and OpenSSL 3
+	tls: {
+		minVersion: 'TLSv1.2',
+		// Prefer widely-supported curves first to avoid "wrong curve preferences"
+		ecdhCurve: 'prime256v1:secp384r1',
+		// Limit to modern secure cipher suites
+		ciphers: 'TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256:HIGH:!aNULL:!eNULL',
+		// Ensure SNI is always sent
+		servername: credentials.imapHost as string,
+	},
+	// Reasonable defaults to prevent hanging operations
+	socketTimeout: 60_000,
+	commandTimeout: 60_000,
 });
 
 export const connectImap = async (config: ImapConfig): Promise<ImapFlow> => {

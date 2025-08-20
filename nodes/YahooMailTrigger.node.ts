@@ -288,6 +288,32 @@ export class YahooMailTrigger implements INodeType {
 
 		const processedMessages = new Set<string>(); // Track processed UIDs (folder:uid format)
 		let isFirstRun = true; // Flag para primeira execução
+		// Baseline robusta por pasta usando UIDNEXT e último UID visto
+		const baselineUidNextByFolder = new Map<string, number>();
+		const lastSeenUidByFolder = new Map<string, number>();
+
+		// Inicializa baseline por UID por pasta sem disparar eventos
+		const initializeBaseline = async (): Promise<void> => {
+			for (const folder of selectedMailboxes) {
+				if (!isConnected || !client) return;
+				try {
+					const imapFolderName = normalizeMailboxName(folder);
+					const mailbox = await client.mailboxOpen(imapFolderName, { readOnly: true });
+					const opened = (mailbox && typeof mailbox === 'object') ? (mailbox as any) : (client.mailbox && typeof client.mailbox === 'object' ? (client.mailbox as any) : undefined);
+					const uidNext = Number(opened?.uidNext ?? 1);
+					baselineUidNextByFolder.set(folder, uidNext);
+					lastSeenUidByFolder.set(folder, uidNext - 1);
+					// eslint-disable-next-line no-console
+					console.log(`[Yahoo Mail Trigger] 📌 Baseline UIDNEXT para ${folder}: ${uidNext}`);
+				} catch (err) {
+					// eslint-disable-next-line no-console
+					console.warn(`[Yahoo Mail Trigger] Não foi possível inicializar baseline para ${folder}:`, err);
+				}
+			}
+			isFirstRun = false;
+			// eslint-disable-next-line no-console
+			console.log('[Yahoo Mail Trigger] ✅ Baseline por UID estabelecida. Monitorando UIDs acima do UIDNEXT inicial.');
+		};
 		
 		const checkForNewEmails = async (): Promise<void> => {
 			// Verificação rigorosa se deve continuar
@@ -320,15 +346,15 @@ export class YahooMailTrigger implements INodeType {
 						// eslint-disable-next-line no-console
 						console.log(`[Yahoo Mail Trigger] Abrindo pasta: ${folder} → ${imapFolderName}`);
 						
-						// Buscar APENAS emails novos que chegaram APÓS o trigger ser ativado
-						const searchQuery = { 
-							...buildSearchQuery(searchOptions),
-							since: new Date(triggerStartTime) // Apenas emails NOVOS desde ativação
-						};
+						// Buscar APENAS emails com UID acima do último visto (mais confiável que horário)
+						const lastSeen = lastSeenUidByFolder.get(folder) ?? baselineUidNextByFolder.get(folder) ?? 0;
+						const searchQuery: any = { ...buildSearchQuery(searchOptions) };
+						if (!filters.since) delete searchQuery.since; // não force since se usuário não pediu
+						searchQuery.uid = `${lastSeen + 1}:*`;
 						
 						// eslint-disable-next-line no-console
-						console.log(`[Yahoo Mail Trigger] Buscando emails desde (UTC): ${triggerStartUTC}`);
-						
+						console.log(`[Yahoo Mail Trigger] Buscando emails por UID > ${lastSeen} em ${folder}`);
+
 						const searchResult = await client.search(searchQuery);
 						
 						if (searchResult && Array.isArray(searchResult) && searchResult.length > 0) {
@@ -347,7 +373,7 @@ export class YahooMailTrigger implements INodeType {
 								bodyParts: ['TEXT', 'HEADER']
 							};
 							
-							const sequenceString = searchResult.slice(0, 10).join(','); // Limite de 10 por vez
+							const sequenceString = searchResult.join(',');
 							
 							for await (const msg of client.fetch(sequenceString, fetchQuery)) {
 								// Verificar se ainda deve continuar processando
@@ -371,7 +397,7 @@ export class YahooMailTrigger implements INodeType {
 								// eslint-disable-next-line no-console
 								console.log(`[Yahoo Mail Trigger] 📧 Email: ${msg.envelope?.subject} - Data: ${emailUTC} - Trigger: ${triggerStartUTC}`);
 								
-								if (emailTimestamp < triggerStartTime) {
+								if (emailTimestamp < triggerStartTime && !filters.since) {
 									// eslint-disable-next-line no-console
 									console.log(`[Yahoo Mail Trigger] ⏪ Ignorando email antigo: ${msg.envelope?.subject} (${emailUTC} < ${triggerStartUTC})`);
 									// Adicionar ao cache para não processar depois
@@ -475,6 +501,11 @@ export class YahooMailTrigger implements INodeType {
 								
 								// Marcar como processado
 								processedMessages.add(messageId);
+								// Atualizar último UID visto para a pasta
+								const currentMax = lastSeenUidByFolder.get(folder) ?? 0;
+								if (typeof msg.uid === 'number' && msg.uid > currentMax) {
+									lastSeenUidByFolder.set(folder, msg.uid);
+								}
 								
 								// Marcar como lido se solicitado
 								if (markAsSeen) {
@@ -540,10 +571,12 @@ export class YahooMailTrigger implements INodeType {
 				// eslint-disable-next-line no-console
 				console.log('[Yahoo Mail Trigger] ✅ Conectado ao Yahoo Mail IMAP');
 
-				// Verificação inicial (apenas para estabelecer baseline - não dispara eventos)
+				// Verificação inicial: estabelecer baseline por UID (não dispara eventos)
 				// eslint-disable-next-line no-console
-				console.log('[Yahoo Mail Trigger] 🔍 Estabelecendo baseline (não disparará para emails existentes)');
-				await checkForNewEmails();
+				console.log('[Yahoo Mail Trigger] 🔍 Estabelecendo baseline por UID (não disparará para emails existentes)');
+				if (baselineUidNextByFolder.size === 0) {
+					await initializeBaseline();
+				}
 
 				// Setup polling interval (fallback + verificação periódica)
 				pingInterval = setInterval(async () => {

@@ -6,6 +6,19 @@ module.exports = {
 	transform: {
 		'^.+\\.ts$': 'ts-jest',
 	},
+	globals: {
+		'ts-jest': {
+			// Use tsconfig but relax some rules for tests and include jest types
+			tsconfig: {
+				// Inherit compiler options but override noisy ones for tests
+				module: 'CommonJS',
+				types: ['node', 'jest'],
+				noUnusedLocals: false,
+				noUnusedParameters: false,
+			},
+			diagnostics: false,
+		},
+	},
 	collectCoverageFrom: [
 		'utils/**/*.ts',
 		'credentials/**/*.ts',

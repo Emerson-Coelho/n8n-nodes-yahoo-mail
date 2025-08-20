@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-yahoo-mail",
-  "version": "1.0.17",
+  "version": "1.0.19",
   "description": "Community node do n8n para Yahoo Mail via IMAP/SMTP",
   "keywords": [
     "n8n",
