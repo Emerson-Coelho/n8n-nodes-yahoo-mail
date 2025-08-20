@@ -45,7 +45,7 @@ export class YahooMail implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Yahoo Mail',
 		name: 'yahooMail',
-		icon: 'file:yahoo.png',
+		icon: 'file:icons/yahoo.svg',
 		group: ['input'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
